@@ -52,8 +52,10 @@ function esc(s) {
 // (verified against the app's own EPGDB: "\\" pairs are dropped, \" -> ", single \ kept (esc doubles it), " -> &quot;, @ -> &commat;)
 function bs(s) { return s.indexOf('\\') < 0 ? s : s.replace(/\\\\/g, '').replace(/\\"/g, '"'); }
 function sanitize(s) { return bs(s).replace(/"/g, '&quot;').replace(/@/g, '&commat;'); }
-// desc (IkEpgPack.rawSeg): bytes <= 0x20 trimmed at both ends, same backslash rule, " -> &quot;, @ -> &commat;, < > -> U+2039 U+203A
-function descSanitize(s) { return bs(s.replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, '')).replace(/"/g, '&quot;').replace(/@/g, '&commat;').replace(/</g, '‹').replace(/>/g, '›'); }
+// desc (IkEpgPack.rawSeg): bytes <= 0x20 trimmed at both ends, same backslash rule, " -> &quot;, @ -> &commat;, < > -> U+2039 U+203A,
+// line break -> " | " (2026-12-08: like the vendor SAX path + IkEpgText.clean; the app shows "|" as a new line). Raw CR LF / CR were
+// already turned into "\n" by first(..., true); &#10; is a line break too, &#13; and TAB stay spaces (esc).
+function descSanitize(s) { return bs(s.replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, '')).replace(/"/g, '&quot;').replace(/@/g, '&commat;').replace(/</g, '‹').replace(/>/g, '›').replace(/\n/g, ' | '); }
 
 // "yyyyMMddHHmmss Z" -> epoch seconds (IkEpgPack.sec / secFast)
 function sec(t) {
@@ -84,7 +86,8 @@ function onChannel(block) {
   channels.set(id, { names, icon: ic ? xmlDecode(ic[1]) : '' });
   chOrder.push(id);
 }
-function first(block, tag) { const m = new RegExp('<' + tag + '(?:\\s[^>]*)?>([\\s\\S]*?)</' + tag + '>').exec(block); return m ? textOf(m[1]) : null; }
+// nl (desc only): raw CR LF / lone CR -> "\n" before the entities are decoded (XML line-end normalisation, as IkXmltv does)
+function first(block, tag, nl) { const m = new RegExp('<' + tag + '(?:\\s[^>]*)?>([\\s\\S]*?)</' + tag + '>').exec(block); return m ? textOf(nl ? m[1].replace(/\r\n?/g, '\n') : m[1]) : null; }
 function onProgramme(block) {
   nProg++;
   const head = block.slice(0, block.indexOf('>') + 1);
@@ -95,7 +98,7 @@ function onProgramme(block) {
   nKept++;
   const title = first(block, 'title');
   const sub = first(block, 'sub-title');
-  const desc = first(block, 'desc');
+  const desc = first(block, 'desc', true);
   const ic = /<icon\s[^>]*src="([^"]*)"/.exec(block);
   const icon = ic ? xmlDecode(ic[1]) : '';
   let r = '{"name":"' + esc(title === null ? null : sanitize(title)) + '","time":' + sec(start) + ',"time_to":' + sec(stop) + ',"descr":"';
