@@ -1,7 +1,7 @@
 {
   "build": 33,
-  "size": 18926011,
-  "apkUrl": "https://raw.githubusercontent.com/joniasus/drm-play-app/main/IK-Play-Premium.apk?v=33",
+  "size": 18930107,
+  "apkUrl": "https://raw.githubusercontent.com/joniasus/drm-play-app/main/IK-Play-Premium.apk?v=33b",
   "force": true,
-  "message": "<font color=#4fc3f7><b>IK Play Premium — v33</b></font><br><br><b>🛠 Исправления «Три панели»</b> — при списке каналов справа стрелки работают зеркально (◄ — в программу, ► — в категории); значок архива и логотипы снова на всю высоту строки."
+  "message": "<font color=#4fc3f7><b>IK Play Premium — v33</b></font><br><br><b>🎬 «Тип плеера действует»</b> — для всех плейлистов или для каждого свой (Настройки устройства).<br><br><b>🛠 Исправления «Три панели»</b> — при списке каналов справа стрелки работают зеркально (◄ — в программу, ► — в категории); значок архива и логотипы снова на всю высоту строки."
 }
