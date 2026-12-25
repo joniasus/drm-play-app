@@ -35,16 +35,38 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: epg
+      # Main source = Italo's GitHub release. If it is gone (since 2026-12-23), the reserve address from the secret EPG_ALT_URL is used.
+      # The reserve address is private: never print it, never write it to the release notes or ikdb_meta.json.
       - name: Source changed?
         id: chk
+        env:
+          ALT: ${{ secrets.EPG_ALT_URL }}
         run: |
-          set -e
-          src=$(gh api repos/itaalo67/epg/releases/tags/daily --jq '.assets[] | select(.name=="full.xml.gz") | .updated_at')
-          echo "source updated_at: $src"
-          prev=$(gh release view "$TAG" --json body --jq .body 2>/dev/null | sed -n 's/^src_updated_at: //p' | head -1 || true)
-          echo "last built from:  $prev"
-          echo "src=$src" >> "$GITHUB_OUTPUT"
-          if [ -n "$src" ] && [ "$src" = "$prev" ] && [ "${{ inputs.force }}" != "true" ]; then echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+          set -eo pipefail
+          body=$(gh release view "$TAG" --json body --jq .body 2>/dev/null | tr -d '\r' || true)
+          prev=$(printf '%s\n' "$body" | sed -n 's/^src_updated_at: //p' | head -1)
+          prevrev=$(printf '%s\n' "$body" | sed -n 's/^src_rev: //p' | head -1)
+          built=$(printf '%s\n' "$body" | sed -n 's/^built_at: //p' | head -1)
+          src=$(gh api repos/itaalo67/epg/releases/tags/daily --jq '.assets[] | select(.name=="full.xml.gz") | .updated_at' 2>/dev/null || true)
+          mode=main; rev=; skip=
+          if [[ "$src" =~ ^20[0-9-]+T[0-9:]+Z$ ]]; then
+            [ "$src" = "$prev" ] && skip=1
+          elif [ -n "$ALT" ]; then
+            mode=reserve
+            hdr=$(curl -fsSL --retry 3 --max-time 60 -r 0-0 -D - -o /dev/null "$ALT" | tr -d '\r')
+            id=$(printf '%s\n' "$hdr" | grep -iE '^(etag|content-range):' | tail -2 | tr 'A-Z' 'a-z' | sort)
+            [ -n "$id" ] || { echo "reserve source: no version info"; exit 1; }
+            rev=$(printf '%s' "$id" | sha256sum | cut -c1-16)
+            src=$(date -u +%FT%TZ)
+            [ "$rev" = "$prevrev" ] && skip=1
+            # at most one reserve rebuild per 8 hours (traffic of the file host)
+            if [ -n "$prevrev" ] && [ -n "$built" ] && [ $(( $(date +%s) - $(date -d "$built" +%s) )) -lt 28800 ]; then skip=1; fi
+          else
+            echo "no source: main release is gone and EPG_ALT_URL is not set"; exit 1
+          fi
+          if [ "${{ inputs.force }}" = "true" ]; then skip=; fi
+          echo "mode=$mode src=$src last=$prev rev=$rev lastrev=$prevrev skip=$skip"
+          { echo "mode=$mode"; echo "src=$src"; echo "rev=$rev"; echo "skip=$skip"; } >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
         if: steps.chk.outputs.skip != '1'
         with:
@@ -55,7 +77,16 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Download italo
         if: steps.chk.outputs.skip != '1'
-        run: curl -fsSL --retry 3 -o /tmp/italo.xml.gz "$SRC" && ls -la /tmp/italo.xml.gz
+        env:
+          ALT: ${{ secrets.EPG_ALT_URL }}
+        run: |
+          set -e
+          if [ "${{ steps.chk.outputs.mode }}" = "reserve" ]; then u="$ALT"; else u="$SRC"; fi
+          curl -fsSL --retry 3 -o /tmp/italo.xml.gz "$u"
+          ls -la /tmp/italo.xml.gz
+          gzip -t /tmp/italo.xml.gz
+          echo "programmes per day (start):"
+          zcat /tmp/italo.xml.gz | grep -oE 'start="[0-9]{8}' | cut -c8- | sort | uniq -c
       - name: Build ikdb
         if: steps.chk.outputs.skip != '1'
         env:
@@ -78,9 +109,13 @@ jobs:
         run: |
           set -e
           stats=$(grep '^{' /tmp/gen.log | tail -1)
+          # a cut or empty source must not replace a good base
+          echo "$stats" | jq -e '.channels > 4000 and .kept > 500000' >/dev/null || { echo "too little data, keeping the old base"; exit 1; }
           built=$(date -u +%FT%TZ)
           src="${{ steps.chk.outputs.src }}"
-          notes=$(printf 'Pre-built EPG for IK Play (format ikdb1, encrypted IKE1: the key is served only to IK Play Premium devices).\nsrc: %s\nsrc_updated_at: %s\nbuilt_at: %s\nstats: %s\n' "$SRC" "$src" "$built" "$stats")
+          rev="${{ steps.chk.outputs.rev }}"
+          if [ "${{ steps.chk.outputs.mode }}" = "reserve" ]; then SRC="Italofull"; fi
+          notes=$(printf 'Pre-built EPG for IK Play (format ikdb1, encrypted IKE1: the key is served only to IK Play Premium devices).\nsrc: %s\nsrc_updated_at: %s\nsrc_rev: %s\nbuilt_at: %s\nstats: %s\n' "$SRC" "$src" "$rev" "$built" "$stats")
           # ikdb_meta.json — app «IK Play DB» manbasida src_updated_at + built_at ko'rsatadi (release body'dan ko'ra barqaror parse; yo'q bo'lsa app jim)
           printf '{"src_updated_at":"%s","built_at":"%s","src":"%s","stats":%s}\n' "$src" "$built" "$SRC" "${stats:-null}" > /tmp/ikdb_meta.json
           cat /tmp/ikdb_meta.json
